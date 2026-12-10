@@ -74,14 +74,23 @@ info:
     key transacts against your real scoped locations: real lockers, real money,
     real customer notifications, and a commission entry on our ledger for every
     create and every extend. A `test` key (0.268.0) uses the **same endpoints on
-    the same host** and is scoped to a shared **fixture location** — inventory
-    that is not sold to anyone. A booking made with a test key is stamped
+    the same host** and reaches **your sandbox and nothing else** (0.444.46): the
+    one location and wall of the sandbox kiosk CityLockers assigns to your
+    partner account. It is reached through that assignment, not through your
+    scope, so a test key never sees, prices or books your real locations:
+    `GET /bootstrap` lists only the sandbox location, and `GET /availability`,
+    `GET /quote`, `POST /bookings` and `POST /extend` answer **403 `sandbox_only`**
+    for anything outside it, with a `cause` (`not_sandbox_location`, or
+    `not_sandbox_booking` on extend — a test key cannot extend a booking your
+    live key made). Until a sandbox is assigned, a test key's catalogue is empty
+    and those calls answer `sandbox_only` with cause `no_sandbox_device`. A live
+    key never reaches the sandbox. A booking made with a test key is stamped
     `booking_type = 'test'` (it never appears in our staff booking views) and
     **accrues no commission**: neither its create nor any later extend writes a
-    ledger row. Everything else — availability, quote, the access code, cancel,
-    end, the idempotency contract — behaves exactly as live. Integrate against
-    the test key; go live by swapping the credential. Read which one you hold
-    from `GET /bootstrap`'s `mode` field.
+    ledger row. Everything else — the access code, cancel, end, the idempotency
+    contract — behaves exactly as live. Integrate against the test key; go live
+    by swapping the credential. Read which one you hold from `GET /bootstrap`'s
+    `mode` field.
 
     **Keep the key on your server.** Never put it in a browser, a mobile app, a
     URL or a repository. It is a bearer credential: whoever holds it is you.
@@ -218,6 +227,7 @@ info:
     | `capability` | 403 | the partner lacks the *inbound* direction capability |
     | `out_of_scope` | 403 | the location is not in this key's scope |
     | `not_permitted` | 403 | the partner is not granted this operation |
+    | `sandbox_only` | 403 | a **test** key used outside its sandbox (0.444.46); `cause` says why |
     | `not_found` | 404 | no such booking for this partner, or no such route |
     | `unavailable` | 409 | nothing free / nothing priceable for the request |
     | `in_progress` | 409 | a concurrent replay of the same Idempotency-Key |
@@ -403,6 +413,7 @@ info:
     - supabase/migrations/20260815170000_partner_api_key_mode.sql (key mode + three-segment prefix)
     - supabase/migrations/20260906090000_partner_test_key_spine.sql (test keys mint; p_mode threaded into create/extend)
     - supabase/migrations/20260906100000_partner_bookings_pagination.sql (bookings filters, keyset cursor, booking_type)
+    - supabase/migrations/20261209190000_partner_test_key_sandbox_only.sql (a test key reaches its sandbox only; sandbox_only)
     - supabase/migrations_archive/20260728140000_end_booking_early.sql (window guard deletion)
     - CC Reports/khizana/2026-08-15-partner-api-e2e-rerun.md (live observation, authoritative)
 
@@ -467,8 +478,13 @@ paths:
       description: |
         Self-configuration for the integration: the partner id, the period
         policy the partner is held to, the operations the partner is granted,
-        the locations in this key's scope with the locker sizes offered at each,
+        the locations this key can sell with the locker sizes offered at each,
         and the **mode of the key you presented**.
+
+        **Which locations depends on the key** (0.444.46). A live key gets the
+        locations in its scope. A test key gets exactly one: the location of the
+        sandbox kiosk CityLockers assigned to you, with that wall's sizes — or an
+        empty `locations` list if no sandbox is assigned yet.
 
         `sizes[].capacity` is the STATIC count of operational compartments of
         that size at the location — how many physically exist and are in
@@ -626,10 +642,13 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
           description: |
-            Two distinct branches, both 403:
+            Three distinct branches, all 403:
 
-            * `out_of_scope` — the location exists but is not in this key's scope.
-              Checked first.
+            * `out_of_scope` — **live key**: the location exists but is not in this
+              key's scope. Checked first.
+            * `sandbox_only` — **test key** (0.444.46), checked in scope's place:
+              cause `not_sandbox_location` (not your sandbox's location) or
+              `no_sandbox_device` (no sandbox assigned yet).
             * `not_permitted` — the partner is not granted `availability`.
           x-observed: "out_of_scope observed live 2026-08-15; not_permitted not observed"
           content:
@@ -642,6 +661,9 @@ paths:
                 not_permitted:
                   summary: Grant missing (not observed live)
                   value: { ok: false, reason: "not_permitted" }
+                sandbox_only:
+                  summary: A test key asked about a location outside its sandbox (0.444.46)
+                  value: { ok: false, reason: "sandbox_only", cause: "not_sandbox_location" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/ServerError" }
 
@@ -726,7 +748,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
           description: |
-            * `out_of_scope` — the location is not in this key's scope.
+            * `out_of_scope` — **live key**: the location is not in this key's scope.
+            * `sandbox_only` — **test key** (0.444.46): cause `not_sandbox_location`
+              or `no_sandbox_device`; a test key is priced at its sandbox wall only.
             * `not_permitted` — the partner is not granted `quote`.
           x-observed: not observed live on this endpoint
           content:
@@ -1009,7 +1033,11 @@ paths:
           description: |
             * `capability` — the partner does not hold the inbound direction.
               Returned directly by the edge function after verification.
-            * `out_of_scope` — the location is not in this key's scope.
+            * `out_of_scope` — **live key**: the location is not in this key's scope.
+            * `sandbox_only` — **test key** (0.444.46), checked in scope's place: cause
+              `not_sandbox_location` or `no_sandbox_device`. A test key books its
+              sandbox wall and nothing else. The refusal is stored against the
+              Idempotency-Key and replays with the same cause.
             * `not_permitted` — the partner is not granted `booking.create`.
             * `unauthorized` — **403, not 401**: the booking wrapper found the
               partner not active. Only reachable if the partner is deactivated
@@ -1025,6 +1053,9 @@ paths:
                   value: { ok: false, reason: "capability", error: "Partner lacks the inbound capability." }
                 out_of_scope:
                   value: { ok: false, reason: "out_of_scope" }
+                sandbox_only:
+                  summary: A test key aimed at a real location (0.444.46)
+                  value: { ok: false, replayed: false, reason: "sandbox_only", cause: "not_sandbox_location" }
                 unauthorized_403:
                   summary: The partner went inactive mid-request
                   value: { ok: false, reason: "unauthorized" }
@@ -1844,6 +1875,10 @@ components:
         * `unauthorized` — **403, not 401**: the partner was found not active by
           the procedure. Reachable only if the partner is deactivated between
           key verification and this read.
+        * `sandbox_only` — **`POST /extend` only, test key only** (0.444.46): the
+          booking is not on your sandbox wall (cause `not_sandbox_booking`), or no
+          sandbox is assigned (cause `no_sandbox_device`). A test key cannot extend
+          a booking your live key made.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorLifecycleForbidden" }
@@ -1958,6 +1993,7 @@ components:
         - capability
         - out_of_scope
         - not_permitted
+        - sandbox_only
         - not_found
         - unavailable
         - in_progress
@@ -2088,13 +2124,22 @@ components:
               type: string
               const: server_error
     ErrorScopedForbidden:
-      description: 403 on a scoped read — the location, or the grant.
+      description: 403 on a scoped read — the location, the grant, or a test key outside its sandbox.
       allOf:
         - $ref: "#/components/schemas/Error"
         - properties:
             reason:
               type: string
-              enum: [out_of_scope, not_permitted]
+              enum: [out_of_scope, not_permitted, sandbox_only]
+            cause:
+              type: string
+              enum: [no_sandbox_device, not_sandbox_location, not_sandbox_booking]
+              description: >-
+                On `sandbox_only` only (0.444.46). `no_sandbox_device` — no
+                sandbox is assigned to this partner yet (contact CityLockers).
+                `not_sandbox_location` — the location is not your sandbox's.
+                `not_sandbox_booking` — on extend, the booking is not on your
+                sandbox wall. Absent on every other reason.
     ErrorLifecycleForbidden:
       description: >-
         403 on a lifecycle write. Includes `unauthorized`, which means 403 here
@@ -2104,15 +2149,33 @@ components:
         - properties:
             reason:
               type: string
-              enum: [capability, not_permitted, unauthorized]
+              enum: [capability, not_permitted, unauthorized, sandbox_only]
+            cause:
+              type: string
+              enum: [no_sandbox_device, not_sandbox_location, not_sandbox_booking]
+              description: >-
+                On `sandbox_only` only (0.444.46). `no_sandbox_device` — no
+                sandbox is assigned to this partner yet (contact CityLockers).
+                `not_sandbox_location` — the location is not your sandbox's.
+                `not_sandbox_booking` — on extend, the booking is not on your
+                sandbox wall. Absent on every other reason.
     ErrorCreateForbidden:
-      description: 403 on create — capability, scope, grant, or a deactivated partner.
+      description: 403 on create — capability, scope, grant, a deactivated partner, or a test key outside its sandbox.
       allOf:
         - $ref: "#/components/schemas/Error"
         - properties:
             reason:
               type: string
-              enum: [capability, out_of_scope, not_permitted, unauthorized]
+              enum: [capability, out_of_scope, not_permitted, unauthorized, sandbox_only]
+            cause:
+              type: string
+              enum: [no_sandbox_device, not_sandbox_location, not_sandbox_booking]
+              description: >-
+                On `sandbox_only` only (0.444.46). `no_sandbox_device` — no
+                sandbox is assigned to this partner yet (contact CityLockers).
+                `not_sandbox_location` — the location is not your sandbox's.
+                `not_sandbox_booking` — on extend, the booking is not on your
+                sandbox wall. Absent on every other reason.
     ErrorCreateBadRequest:
       description: >-
         400 on create. The `invalid` branch is reachable UNAUTHENTICATED — the

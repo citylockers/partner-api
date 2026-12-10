@@ -76,14 +76,23 @@ delivered as a bare HTTP status with an empty body.
 key transacts against your real scoped locations: real lockers, real money,
 real customer notifications, and a commission entry on our ledger for every
 create and every extend. A `test` key (0.268.0) uses the **same endpoints on
-the same host** and is scoped to a shared **fixture location** — inventory
-that is not sold to anyone. A booking made with a test key is stamped
+the same host** and reaches **your sandbox and nothing else** (0.444.46): the
+one location and wall of the sandbox kiosk CityLockers assigns to your
+partner account. It is reached through that assignment, not through your
+scope, so a test key never sees, prices or books your real locations:
+`GET /bootstrap` lists only the sandbox location, and `GET /availability`,
+`GET /quote`, `POST /bookings` and `POST /extend` answer **403 `sandbox_only`**
+for anything outside it, with a `cause` (`not_sandbox_location`, or
+`not_sandbox_booking` on extend — a test key cannot extend a booking your
+live key made). Until a sandbox is assigned, a test key's catalogue is empty
+and those calls answer `sandbox_only` with cause `no_sandbox_device`. A live
+key never reaches the sandbox. A booking made with a test key is stamped
 `booking_type = 'test'` (it never appears in our staff booking views) and
 **accrues no commission**: neither its create nor any later extend writes a
-ledger row. Everything else — availability, quote, the access code, cancel,
-end, the idempotency contract — behaves exactly as live. Integrate against
-the test key; go live by swapping the credential. Read which one you hold
-from `GET /bootstrap`'s `mode` field.
+ledger row. Everything else — the access code, cancel, end, the idempotency
+contract — behaves exactly as live. Integrate against the test key; go live
+by swapping the credential. Read which one you hold from `GET /bootstrap`'s
+`mode` field.
 
 **Keep the key on your server.** Never put it in a browser, a mobile app, a
 URL or a repository. It is a bearer credential: whoever holds it is you.
@@ -220,6 +229,7 @@ The full reason vocabulary the code can emit is:
 | `capability` | 403 | the partner lacks the *inbound* direction capability |
 | `out_of_scope` | 403 | the location is not in this key's scope |
 | `not_permitted` | 403 | the partner is not granted this operation |
+| `sandbox_only` | 403 | a **test** key used outside its sandbox (0.444.46); `cause` says why |
 | `not_found` | 404 | no such booking for this partner, or no such route |
 | `unavailable` | 409 | nothing free / nothing priceable for the request |
 | `in_progress` | 409 | a concurrent replay of the same Idempotency-Key |
