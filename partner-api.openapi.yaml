@@ -82,7 +82,11 @@ info:
     `GET /quote`, `POST /bookings` and `POST /extend` answer **403 `sandbox_only`**
     for anything outside it, with a `cause` (`not_sandbox_location`, or
     `not_sandbox_booking` on extend — a test key cannot extend a booking your
-    live key made). Until a sandbox is assigned, a test key's catalogue is empty
+    live key made). Each key also acts only on **its own mode's bookings**
+    (0.444.70): `POST /cancel`, `POST /end`, `POST /resend-code` and
+    `POST /reissue-code` answer **403 `sandbox_only`** with cause
+    `not_sandbox_booking` when the booking was made with the other key, a test
+    key on a live booking or a live key on a test booking. Until a sandbox is assigned, a test key's catalogue is empty
     and those calls answer `sandbox_only` with cause `no_sandbox_device`. A live
     key never reaches the sandbox. A booking made with a test key is stamped
     `booking_type = 'test'` (it never appears in our staff booking views) and
@@ -227,7 +231,7 @@ info:
     | `capability` | 403 | the partner lacks the *inbound* direction capability |
     | `out_of_scope` | 403 | the location is not in this key's scope |
     | `not_permitted` | 403 | the partner is not granted this operation |
-    | `sandbox_only` | 403 | a **test** key used outside its sandbox (0.444.46); `cause` says why |
+    | `sandbox_only` | 403 | a **test** key used outside its sandbox (0.444.46), or a key acting on a booking made with the other key (0.444.70); `cause` says why |
     | `not_found` | 404 | no such booking for this partner, or no such route |
     | `unavailable` | 409 | nothing free / nothing priceable for the request |
     | `in_progress` | 409 | a concurrent replay of the same Idempotency-Key |
@@ -414,6 +418,7 @@ info:
     - supabase/migrations/20260906090000_partner_test_key_spine.sql (test keys mint; p_mode threaded into create/extend)
     - supabase/migrations/20260906100000_partner_bookings_pagination.sql (bookings filters, keyset cursor, booking_type)
     - supabase/migrations/20261209190000_partner_test_key_sandbox_only.sql (a test key reaches its sandbox only; sandbox_only)
+    - supabase/migrations/20261214090000_partner_lifecycle_mode_boundary.sql (cancel/end/resend/reissue act on the key's own mode only)
     - supabase/migrations_archive/20260728140000_end_booking_early.sql (window guard deletion)
     - CC Reports/khizana/2026-08-15-partner-api-e2e-rerun.md (live observation, authoritative)
 
@@ -1875,10 +1880,14 @@ components:
         * `unauthorized` — **403, not 401**: the partner was found not active by
           the procedure. Reachable only if the partner is deactivated between
           key verification and this read.
-        * `sandbox_only` — **`POST /extend` only, test key only** (0.444.46): the
-          booking is not on your sandbox wall (cause `not_sandbox_booking`), or no
-          sandbox is assigned (cause `no_sandbox_device`). A test key cannot extend
-          a booking your live key made.
+        * `sandbox_only` — the key and the booking are of different modes.
+          On `POST /extend`, **test key only** (0.444.46): the booking is not on
+          your sandbox wall (cause `not_sandbox_booking`), or no sandbox is
+          assigned (cause `no_sandbox_device`). On `POST /cancel`, `POST /end`,
+          `POST /resend-code` and `POST /reissue-code`, **either key** (0.444.70):
+          the booking was made with the other key, a test key on a live booking
+          or a live key on a test booking (cause `not_sandbox_booking`). Nothing
+          is changed and no access code is returned.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorLifecycleForbidden" }
@@ -1890,6 +1899,9 @@ components:
             unauthorized_403:
               summary: The same reason string that means 401 elsewhere
               value: { ok: false, reason: "unauthorized" }
+            sandbox_only:
+              summary: The booking was made with the other key (0.444.70)
+              value: { ok: false, reason: "sandbox_only", cause: "not_sandbox_booking" }
 
   schemas:
     # ── shared primitives ────────────────────────────────────────────────────
@@ -2158,7 +2170,9 @@ components:
                 sandbox is assigned to this partner yet (contact CityLockers).
                 `not_sandbox_location` — the location is not your sandbox's.
                 `not_sandbox_booking` — on extend, the booking is not on your
-                sandbox wall. Absent on every other reason.
+                sandbox wall; on cancel, end, resend-code and reissue-code
+                (0.444.70), the booking was made with the other key. Absent on
+                every other reason.
     ErrorCreateForbidden:
       description: 403 on create — capability, scope, grant, a deactivated partner, or a test key outside its sandbox.
       allOf:

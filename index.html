@@ -122,7 +122,11 @@ scope, so a test key never sees, prices or books your real locations:
 <code>GET /quote</code>, <code>POST /bookings</code> and <code>POST /extend</code> answer <strong>403 <code>sandbox_only</code></strong>
 for anything outside it, with a <code>cause</code> (<code>not_sandbox_location</code>, or
 <code>not_sandbox_booking</code> on extend — a test key cannot extend a booking your
-live key made). Until a sandbox is assigned, a test key&#39;s catalogue is empty
+live key made). Each key also acts only on <strong>its own mode&#39;s bookings</strong>
+(0.444.70): <code>POST /cancel</code>, <code>POST /end</code>, <code>POST /resend-code</code> and
+<code>POST /reissue-code</code> answer <strong>403 <code>sandbox_only</code></strong> with cause
+<code>not_sandbox_booking</code> when the booking was made with the other key, a test
+key on a live booking or a live key on a test booking. Until a sandbox is assigned, a test key&#39;s catalogue is empty
 and those calls answer <code>sandbox_only</code> with cause <code>no_sandbox_device</code>. A live
 key never reaches the sandbox. A booking made with a test key is stamped
 <code>booking_type = &#39;test&#39;</code> (it never appears in our staff booking views) and

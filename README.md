@@ -84,7 +84,11 @@ scope, so a test key never sees, prices or books your real locations:
 `GET /quote`, `POST /bookings` and `POST /extend` answer **403 `sandbox_only`**
 for anything outside it, with a `cause` (`not_sandbox_location`, or
 `not_sandbox_booking` on extend — a test key cannot extend a booking your
-live key made). Until a sandbox is assigned, a test key's catalogue is empty
+live key made). Each key also acts only on **its own mode's bookings**
+(0.444.70): `POST /cancel`, `POST /end`, `POST /resend-code` and
+`POST /reissue-code` answer **403 `sandbox_only`** with cause
+`not_sandbox_booking` when the booking was made with the other key, a test
+key on a live booking or a live key on a test booking. Until a sandbox is assigned, a test key's catalogue is empty
 and those calls answer `sandbox_only` with cause `no_sandbox_device`. A live
 key never reaches the sandbox. A booking made with a test key is stamped
 `booking_type = 'test'` (it never appears in our staff booking views) and
@@ -229,7 +233,7 @@ The full reason vocabulary the code can emit is:
 | `capability` | 403 | the partner lacks the *inbound* direction capability |
 | `out_of_scope` | 403 | the location is not in this key's scope |
 | `not_permitted` | 403 | the partner is not granted this operation |
-| `sandbox_only` | 403 | a **test** key used outside its sandbox (0.444.46); `cause` says why |
+| `sandbox_only` | 403 | a **test** key used outside its sandbox (0.444.46), or a key acting on a booking made with the other key (0.444.70); `cause` says why |
 | `not_found` | 404 | no such booking for this partner, or no such route |
 | `unavailable` | 409 | nothing free / nothing priceable for the request |
 | `in_progress` | 409 | a concurrent replay of the same Idempotency-Key |
