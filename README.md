@@ -88,7 +88,8 @@ live key made). Each key also acts only on **its own mode's bookings**
 (0.444.70): `POST /cancel`, `POST /end`, `POST /resend-code` and
 `POST /reissue-code` answer **403 `sandbox_only`** with cause
 `not_sandbox_booking` when the booking was made with the other key, a test
-key on a live booking or a live key on a test booking. Until a sandbox is assigned, a test key's catalogue is empty
+key on a live booking or a live key on a test booking. `GET /booking` is
+confined the same way (0.444.81). Until a sandbox is assigned, a test key's catalogue is empty
 and those calls answer `sandbox_only` with cause `no_sandbox_device`. A live
 key never reaches the sandbox. A booking made with a test key is stamped
 `booking_type = 'test'` (it never appears in our staff booking views) and

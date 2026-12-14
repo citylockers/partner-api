@@ -86,7 +86,8 @@ info:
     (0.444.70): `POST /cancel`, `POST /end`, `POST /resend-code` and
     `POST /reissue-code` answer **403 `sandbox_only`** with cause
     `not_sandbox_booking` when the booking was made with the other key, a test
-    key on a live booking or a live key on a test booking. Until a sandbox is assigned, a test key's catalogue is empty
+    key on a live booking or a live key on a test booking. `GET /booking` is
+    confined the same way (0.444.81). Until a sandbox is assigned, a test key's catalogue is empty
     and those calls answer `sandbox_only` with cause `no_sandbox_device`. A live
     key never reaches the sandbox. A booking made with a test key is stamped
     `booking_type = 'test'` (it never appears in our staff booking views) and
@@ -419,6 +420,7 @@ info:
     - supabase/migrations/20260906100000_partner_bookings_pagination.sql (bookings filters, keyset cursor, booking_type)
     - supabase/migrations/20261209190000_partner_test_key_sandbox_only.sql (a test key reaches its sandbox only; sandbox_only)
     - supabase/migrations/20261214090000_partner_lifecycle_mode_boundary.sql (cancel/end/resend/reissue act on the key's own mode only)
+    - supabase/migrations/20261214130000_partner_guest_channels.sql (booking detail: the key's own mode only, and access_code by resend's rule)
     - supabase/migrations_archive/20260728140000_end_booking_early.sql (window guard deletion)
     - CC Reports/khizana/2026-08-15-partner-api-e2e-rerun.md (live observation, authoritative)
 
@@ -1238,8 +1240,18 @@ paths:
         deliberately.
 
         The window (`start`, `end`) is the minimum start and maximum end across
-        the booking's lockers, so it reflects any extension already applied. No
-        access code is returned here.
+        the booking's lockers, so it reflects any extension already applied.
+
+        **`access_code`** (0.444.81) is the code `POST /resend-code` would return
+        for this booking, under the same rule: your partner must hold the
+        inbound direction and the `booking.resend_code` grant, the booking must
+        be `pending` or `active`, not on a beach location, and have a code. Where
+        `POST /resend-code` would refuse, `access_code` is `null` and the rest
+        of the detail is returned as before. Reading it changes nothing.
+
+        A key reads only bookings of **its own mode** (0.444.81, as the
+        lifecycle operations since 0.444.70): a booking made with the other key
+        answers **403 `sandbox_only`** with cause `not_sandbox_booking`.
       x-grant-key: booking.read
       x-idempotency-key: not-read
       parameters:
@@ -1287,12 +1299,23 @@ paths:
               example: { ok: false, reason: "invalid", error: "reference is required." }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
-          description: The partner is not granted the `booking.read` operation.
+          description: |
+            * `not_permitted` — the partner is not granted the `booking.read` operation.
+            * `sandbox_only` (0.444.81) — the booking was made with the other key: a
+              test key on a live booking or a live key on a test booking (cause
+              `not_sandbox_booking`).
           x-observed: not observed live
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ErrorNotPermitted" }
-              example: { ok: false, reason: "not_permitted" }
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/ErrorNotPermitted" }
+                  - { $ref: "#/components/schemas/ErrorLifecycleForbidden" }
+              examples:
+                not_permitted:
+                  value: { ok: false, reason: "not_permitted" }
+                sandbox_only:
+                  value: { ok: false, reason: "sandbox_only", cause: "not_sandbox_booking" }
         "404":
           description: >-
             `not_found` — no confirmed booking with that reference belongs to
@@ -2571,7 +2594,8 @@ components:
       type: object
       description: >-
         One booking, in the single shape shared by the list and the detail
-        endpoints. No access code and no customer are included.
+        endpoints. No customer is included. The list carries no access code;
+        detail adds `access_code` (0.444.81, see `BookingDetailOk`).
       required: [reference, status, booking_type, location, start, end, total, currency, sizes, overstay]
       properties:
         reference: { $ref: "#/components/schemas/BookingReference" }
@@ -2666,7 +2690,22 @@ components:
       required: [ok, booking]
       properties:
         ok: { type: boolean, const: true }
-        booking: { $ref: "#/components/schemas/Booking" }
+        booking:
+          allOf:
+            - { $ref: "#/components/schemas/Booking" }
+            - type: object
+              properties:
+                access_code:
+                  description: >-
+                    Detail only (0.444.81), present on every detail response
+                    since then (the 2026-08-15 capture predates it): the code `POST /resend-code` would
+                    return for this booking, or `null` where it would refuse
+                    (no inbound direction or no `booking.resend_code` grant, a
+                    booking that is not `pending` or `active`, a beach location,
+                    or no code yet).
+                  oneOf:
+                    - { $ref: "#/components/schemas/AccessCode" }
+                    - { type: "null" }
       additionalProperties: true
 
     # ── lifecycle payloads ───────────────────────────────────────────────────
